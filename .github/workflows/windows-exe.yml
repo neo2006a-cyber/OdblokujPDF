@@ -24,12 +24,76 @@ jobs:
         shell: pwsh
         run: |
           $root = $env:VCPKG_INSTALLATION_ROOT
-          & "$root/vcpkg.exe" install qpdf:x64-windows-static zstd:x64-windows-static --triplet x64-windows-static
+          & "$root/vcpkg.exe" install qpdf:x64-windows-static --triplet x64-windows-static
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $libs = "$root/installed/x64-windows-static/lib"
-          $zstd = Get-ChildItem "$libs/*.lib" | Where-Object BaseName -Match '^(lib)?(zs|zstd)(_static)?$' | Select-Object -First 1
-          if (!$zstd) { Get-ChildItem $libs; throw "Missing static zstd" }
-          (Get-Content CMakeLists.txt -Raw).Replace('C:/vcpkg/installed/x64-windows-static/lib/libzs.lib', ('"' + $zstd.FullName.Replace('\','/') + '"')) | Set-Content CMakeLists.txt
+          Get-ChildItem "$libs/*.lib"
+          # Some static qpdf packages request libzs.lib by name.
+          if (!(Test-Path "$libs/libzs.lib")) {
+            $zlib = Get-ChildItem "$libs/*.lib" | Where-Object BaseName -Match '^(lib)?(z|zlib|zlibstatic|zlibstatic_s) . -B build -A x64 "-DCMAKE_TOOLCHAIN_FILE=$root/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static
+      - name: Build Release
+        run: cmake --build build --config Release --parallel 4
+      - name: Package with dependency notices
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist, notices
+          Copy-Item build/Release/OdblokujPDF.exe dist/
+          Get-ChildItem "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows-static/share/*/copyright" | ForEach-Object {
+            Copy-Item $_.FullName "notices/$($_.Directory.Name).txt"
+          }
+          if (!(Test-Path notices/qpdf.txt)) { throw 'Missing qpdf license' }
+          Compress-Archive notices dist/ThirdPartyNotices.zip
+      - name: Upload Windows files
+        uses: actions/upload-artifact@v6
+        with:
+          name: OdblokujPDF-Windows-x64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    needs: build
+    # Bootstrap v1.0.0 only on the migration push from the previous main tip.
+    # All subsequent releases require a version tag.
+    if: >-
+      github.event_name == 'push' &&
+      (startsWith(github.ref, 'refs/tags/v') ||
+       (github.ref == 'refs/heads/main' && github.event.before == 'c0cfab7388ccf83ca56f844149e46432e83c73a7'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: OdblokujPDF-Windows-x64
+          path: dist
+      - name: Publish Windows release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd dist
+          for f in OdblokujPDF.exe ThirdPartyNotices.zip; do test -s "$f"; done
+          tag="$GITHUB_REF_NAME"
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then tag=v1.0.0; fi
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          sha256sum OdblokujPDF.exe ThirdPartyNotices.zip > SHA256SUMS.txt
+          title="OdblokujPDF $tag"
+          options=()
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then options+=(--verify-tag); fi
+          gh release create "$tag" OdblokujPDF.exe ThirdPartyNotices.zip SHA256SUMS.txt \
+            --target "$GITHUB_SHA" --title "$title" "${options[@]}" \
+            --notes "Windows x64. Requires the correct password for encrypted PDFs. See ThirdPartyNotices.zip for dependency licenses."
+ | Select-Object -First 1
+            if ($zlib) {
+              New-Item -ItemType Directory zlib-compat
+              Copy-Item $zlib.FullName zlib-compat/libzs.lib
+              "LIB=$pwd/zlib-compat;$env:LIB" >> $env:GITHUB_ENV
+            }
+          }
           cmake -S . -B build -A x64 "-DCMAKE_TOOLCHAIN_FILE=$root/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static
       - name: Build Release
         run: cmake --build build --config Release --parallel 4
@@ -58,7 +122,7 @@ jobs:
     if: >-
       github.event_name == 'push' &&
       (startsWith(github.ref, 'refs/tags/v') ||
-       (github.ref == 'refs/heads/main' && github.event.before == 'ea30bc104586d1dcfcc8e532a8010802ba99f271'))
+       (github.ref == 'refs/heads/main' && github.event.before == 'c0cfab7388ccf83ca56f844149e46432e83c73a7'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

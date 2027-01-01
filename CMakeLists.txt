@@ -5,6 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 
+find_package(ZLIB REQUIRED)
 find_package(qpdf CONFIG REQUIRED)
 add_executable(OdblokujPDF WIN32 main.cpp)
 target_compile_definitions(OdblokujPDF PRIVATE UNICODE _UNICODE)
@@ -26,8 +27,13 @@ if(MSVC)
     )
 endif()
 
+# Static qpdf may reference the zlib filename without a directory.
+if(MSVC)
+    target_link_directories(OdblokujPDF PRIVATE "$<TARGET_FILE_DIR:ZLIB::ZLIB>")
+endif()
+
 target_link_libraries(OdblokujPDF PRIVATE
     qpdf::libqpdf
-    C:/vcpkg/installed/x64-windows-static/lib/libzs.lib
+    ZLIB::ZLIB
     comctl32 comdlg32 shell32 user32 gdi32
 )
